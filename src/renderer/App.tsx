@@ -53,6 +53,23 @@ function toRequest(app: UpdatableApplication): UpdateRequestPayload {
   };
 }
 
+/** Size quick-select limits, in bytes (matching the binary MB shown in the table). */
+const SIZE_50_MB = 50 * 1024 * 1024;
+const SIZE_100_MB = 100 * 1024 * 1024;
+
+function appKey(app: UpdatableApplication): string {
+  return `${app.manager}:${app.packageId}`;
+}
+
+/** Apps that cannot be driven through a package manager are never selectable. */
+function isManualOnly(app: UpdatableApplication): boolean {
+  return app.requiresManualUpdate || app.state === 'manual';
+}
+
+function hasKnownSizeWithin(app: UpdatableApplication, limitBytes: number): boolean {
+  return app.updateSizeBytes != null && app.updateSizeBytes <= limitBytes;
+}
+
 export function App() {
   const [apps, setApps] = useState<UpdatableApplication[]>([]);
   const [checking, setChecking] = useState(false);
@@ -63,6 +80,17 @@ export function App() {
   const [progress, setProgress] = useState<BatchProgress | null>(null);
   const [installedCount, setInstalledCount] = useState(0);
   const [hasChecked, setHasChecked] = useState(false);
+
+  // Multi-selection: row ticks made by hand, ticks applied by the size
+  // quick-select, and apps the user unticked again while they qualified.
+  const [within50Mb, setWithin50Mb] = useState(false);
+  const [within100Mb, setWithin100Mb] = useState(false);
+  const [selectedManually, setSelectedManually] = useState<ReadonlySet<string>>(new Set());
+  const [selectedBySize, setSelectedBySize] = useState<ReadonlySet<string>>(new Set());
+  const [sizeExcluded, setSizeExcluded] = useState<ReadonlySet<string>>(new Set());
+
+  // The higher checked limit wins: 100 MB, else 50 MB, else no size selection.
+  const sizeLimitBytes = within100Mb ? SIZE_100_MB : within50Mb ? SIZE_50_MB : null;
 
   const mounted = useRef(true);
   const autoCheckStarted = useRef(false);
@@ -96,6 +124,11 @@ export function App() {
           return known ? { ...application, updateSizeBytes: known } : application;
         }),
       );
+      // A fresh scan starts with no row selected; a still-checked size limit
+      // re-applies itself via the size effect below.
+      setSelectedManually(new Set());
+      setSelectedBySize(new Set());
+      setSizeExcluded(new Set());
       setWarnings(result.warnings);
       setInstalledCount(result.installedCount);
       setLastChecked(result.checkedAt);
@@ -175,6 +208,76 @@ export function App() {
     };
   }, []);
 
+  // Keep the size-based selection in sync with the active limit. Because this
+  // re-runs whenever a background size resolution lands in `apps`, an app
+  // whose size resolves late is picked up automatically while a limit box is
+  // still checked. Apps the user unticked by hand stay out via `sizeExcluded`.
+  useEffect(() => {
+    setSelectedManually((prev) => {
+      const present = new Set(apps.map(appKey));
+      const next = new Set([...prev].filter((id) => present.has(id)));
+      return next.size === prev.size ? prev : next;
+    });
+    setSizeExcluded((prev) => {
+      const present = new Set(apps.map(appKey));
+      const next = new Set([...prev].filter((id) => present.has(id)));
+      return next.size === prev.size ? prev : next;
+    });
+    setSelectedBySize((prev) => {
+      const next = new Set<string>();
+      if (sizeLimitBytes !== null) {
+        for (const app of apps) {
+          const id = appKey(app);
+          if (!isManualOnly(app) && hasKnownSizeWithin(app, sizeLimitBytes) && !sizeExcluded.has(id)) {
+            next.add(id);
+          }
+        }
+      }
+      return next.size === prev.size && [...next].every((id) => prev.has(id)) ? prev : next;
+    });
+  }, [apps, sizeLimitBytes, sizeExcluded]);
+
+  const toggleSizeLimit = useCallback(
+    (which: 'within50Mb' | 'within100Mb', checked: boolean) => {
+      const setter = which === 'within50Mb' ? setWithin50Mb : setWithin100Mb;
+      const previousLimit = sizeLimitBytes;
+      setter(checked);
+      const nextLimit = which === 'within100Mb' ? (checked ? SIZE_100_MB : within50Mb ? SIZE_50_MB : null) : within100Mb ? SIZE_100_MB : checked ? SIZE_50_MB : null;
+      // Widening the limit is a fresh "select everything up to this size"
+      // action, so earlier manual unticks no longer apply.
+      if (nextLimit !== null && (previousLimit === null || nextLimit > previousLimit)) {
+        setSizeExcluded(new Set());
+      }
+    },
+    [sizeLimitBytes, within50Mb, within100Mb],
+  );
+
+  const toggleSelected = useCallback(
+    (app: UpdatableApplication, checked: boolean) => {
+      if (busy) return;
+      const id = appKey(app);
+      if (checked) {
+        setSelectedManually((prev) => (prev.has(id) ? prev : new Set(prev).add(id)));
+        setSizeExcluded((prev) => {
+          if (!prev.has(id)) return prev;
+          const next = new Set(prev);
+          next.delete(id);
+          return next;
+        });
+      } else {
+        setSelectedManually((prev) => {
+          if (!prev.has(id)) return prev;
+          const next = new Set(prev);
+          next.delete(id);
+          return next;
+        });
+        // Remember the untick so the size effect does not re-select this app.
+        setSizeExcluded((prev) => (prev.has(id) ? prev : new Set(prev).add(id)));
+      }
+    },
+    [busy],
+  );
+
   const updateOne = useCallback(
     async (app: UpdatableApplication) => {
       if (busy) return;
@@ -226,55 +329,71 @@ export function App() {
     [busy],
   );
 
-  const updateAll = useCallback(async () => {
-    if (busy || apps.length === 0) return;
-    setBusy(true);
-    setError(null);
-    setProgress({ completed: 0, total: apps.length, overall: 0 });
+  const updateApps = useCallback(
+    async (targets: UpdatableApplication[]) => {
+      if (busy || targets.length === 0) return;
+      setBusy(true);
+      setError(null);
+      setProgress({ completed: 0, total: targets.length, overall: 0 });
 
-    try {
-      const outcomes = await window.updater.updateAll(apps.map(toRequest));
-      if (!mounted.current) return;
+      try {
+        const outcomes = await window.updater.updateAll(targets.map(toRequest));
+        if (!mounted.current) return;
 
-      const succeeded = new Set(
-        outcomes
-          .filter((outcome) => outcome.success)
-          .map((outcome) => `${outcome.manager}:${outcome.packageId}`),
-      );
+        const succeeded = new Set(
+          outcomes
+            .filter((outcome) => outcome.success)
+            .map((outcome) => `${outcome.manager}:${outcome.packageId}`),
+        );
 
-      setApps((current) =>
-        current
-          .filter((entry) => !succeeded.has(`${entry.manager}:${entry.packageId}`))
-          .map((entry) => {
-            const outcome = outcomes.find(
-              (item) => item.packageId === entry.packageId && item.manager === entry.manager,
-            );
-            if (!outcome || outcome.success) return entry;
-            // A cancelled package is not a failure.
-            const cancelled = outcome.message.toLowerCase().startsWith('cancelled');
-            return {
-              ...entry,
-              state: cancelled ? 'skipped' : 'failed',
-              message: outcome.message,
-            };
-          }),
-      );
-    } catch (cause) {
-      if (!mounted.current) return;
-      setError(cause instanceof Error ? cause.message : 'The updates failed.');
-    } finally {
-      if (mounted.current) {
-        setBusy(false);
-        setProgress(null);
+        setApps((current) =>
+          current
+            .filter((entry) => !succeeded.has(`${entry.manager}:${entry.packageId}`))
+            .map((entry) => {
+              const outcome = outcomes.find(
+                (item) => item.packageId === entry.packageId && item.manager === entry.manager,
+              );
+              if (!outcome || outcome.success) return entry;
+              // A cancelled package is not a failure.
+              const cancelled = outcome.message.toLowerCase().startsWith('cancelled');
+              return {
+                ...entry,
+                state: cancelled ? 'skipped' : 'failed',
+                message: outcome.message,
+              };
+            }),
+        );
+      } catch (cause) {
+        if (!mounted.current) return;
+        setError(cause instanceof Error ? cause.message : 'The updates failed.');
+      } finally {
+        if (mounted.current) {
+          setBusy(false);
+          setProgress(null);
+        }
       }
-    }
-  }, [apps, busy]);
+    },
+    [busy],
+  );
 
   const cancel = useCallback(async () => {
     await window.updater.cancel();
   }, []);
 
   const pending = apps.filter((app) => app.state !== 'updated');
+
+  const selectedIds = new Set<string>();
+  for (const id of selectedManually) selectedIds.add(id);
+  for (const id of selectedBySize) {
+    if (!sizeExcluded.has(id)) selectedIds.add(id);
+  }
+  const selectedApps = apps.filter((app) => selectedIds.has(appKey(app)) && !isManualOnly(app));
+  const countWithin50Mb = apps.filter(
+    (app) => !isManualOnly(app) && hasKnownSizeWithin(app, SIZE_50_MB),
+  ).length;
+  const countWithin100Mb = apps.filter(
+    (app) => !isManualOnly(app) && hasKnownSizeWithin(app, SIZE_100_MB),
+  ).length;
 
   return (
     <div className="app">
@@ -298,6 +417,8 @@ export function App() {
           busy={busy}
           hasChecked={hasChecked}
           checking={checking}
+          selectedIds={selectedIds}
+          onToggleSelect={toggleSelected}
           onUpdate={(app) => void updateOne(app)}
         />
       </main>
@@ -307,7 +428,15 @@ export function App() {
         installedCount={installedCount}
         busy={busy}
         progress={progress}
-        onUpdateAll={() => void updateAll()}
+        selectedCount={selectedApps.length}
+        within50Mb={within50Mb}
+        within100Mb={within100Mb}
+        within50Count={countWithin50Mb}
+        within100Count={countWithin100Mb}
+        onToggleWithin50={(checked) => toggleSizeLimit('within50Mb', checked)}
+        onToggleWithin100={(checked) => toggleSizeLimit('within100Mb', checked)}
+        onUpdateSelected={() => void updateApps(selectedApps)}
+        onUpdateAll={() => void updateApps(apps)}
         onCancel={() => void cancel()}
       />
     </div>

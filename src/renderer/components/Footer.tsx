@@ -3,18 +3,67 @@ interface FooterProps {
   installedCount: number;
   busy: boolean;
   progress: { completed: number; total: number; overall: number } | null;
+  selectedCount: number;
+  within50Mb: boolean;
+  within100Mb: boolean;
+  within50Count: number;
+  within100Count: number;
+  onToggleWithin50: (checked: boolean) => void;
+  onToggleWithin100: (checked: boolean) => void;
+  onUpdateSelected: () => void;
   onUpdateAll: () => void;
   onCancel: () => void;
 }
 
-export function Footer({ count, installedCount, busy, progress, onUpdateAll, onCancel }: FooterProps) {
+export function Footer({
+  count,
+  installedCount,
+  busy,
+  progress,
+  selectedCount,
+  within50Mb,
+  within100Mb,
+  within50Count,
+  within100Count,
+  onToggleWithin50,
+  onToggleWithin100,
+  onUpdateSelected,
+  onUpdateAll,
+  onCancel,
+}: FooterProps) {
   const percent = progress ? Math.round(progress.overall * 100) : 0;
+  const sizeDisabled = busy || count === 0;
 
   return (
     <footer className="footer">
       <div className="footer-left">
+        <label className="size-check">
+          <input
+            type="checkbox"
+            checked={within50Mb}
+            disabled={sizeDisabled}
+            onChange={(event) => onToggleWithin50(event.target.checked)}
+          />
+          {within50Count > 0 ? `≤ 50 MB (${within50Count})` : '≤ 50 MB'}
+        </label>
+        <label className="size-check">
+          <input
+            type="checkbox"
+            checked={within100Mb}
+            disabled={sizeDisabled}
+            onChange={(event) => onToggleWithin100(event.target.checked)}
+          />
+          {within100Count > 0 ? `≤ 100 MB (${within100Count})` : '≤ 100 MB'}
+        </label>
         <button
           className="button button-primary"
+          onClick={onUpdateSelected}
+          disabled={busy || selectedCount === 0}
+        >
+          {selectedCount > 0 ? `Update Selected (${selectedCount})` : 'Update Selected'}
+        </button>
+        <button
+          className="button button-secondary"
           onClick={onUpdateAll}
           disabled={busy || count === 0}
         >

@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import type { UpdatableApplication } from '../../types';
 import { formatBytes } from '../../utils/format';
 
@@ -6,6 +7,8 @@ interface AppTableProps {
   busy: boolean;
   hasChecked: boolean;
   checking: boolean;
+  selectedIds: ReadonlySet<string>;
+  onToggleSelect: (app: UpdatableApplication, checked: boolean) => void;
   onUpdate: (app: UpdatableApplication) => void;
 }
 
@@ -33,7 +36,85 @@ function statusLabel(app: UpdatableApplication): string | null {
   }
 }
 
-export function AppTable({ apps, busy, hasChecked, checking, onUpdate }: AppTableProps) {
+type SortKey = 'name' | 'installedVersion' | 'availableVersion' | 'updateSizeBytes';
+
+interface SortState {
+  key: SortKey;
+  direction: 'asc' | 'desc';
+}
+
+function compareText(a: string, b: string): number {
+  return a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
+}
+
+function compareApps(a: UpdatableApplication, b: UpdatableApplication, sort: SortState): number {
+  const dir = sort.direction === 'asc' ? 1 : -1;
+
+  if (sort.key === 'updateSizeBytes') {
+    // Unknown sizes always stay last, whichever direction is active.
+    if (a.updateSizeBytes == null && b.updateSizeBytes == null) return 0;
+    if (a.updateSizeBytes == null) return 1;
+    if (b.updateSizeBytes == null) return -1;
+    return (a.updateSizeBytes - b.updateSizeBytes) * dir;
+  }
+
+  const textA =
+    sort.key === 'name'
+      ? a.name
+      : sort.key === 'installedVersion'
+        ? installedLabel(a)
+        : a.availableVersion || '—';
+  const textB =
+    sort.key === 'name'
+      ? b.name
+      : sort.key === 'installedVersion'
+        ? installedLabel(b)
+        : b.availableVersion || '—';
+  return compareText(textA, textB) * dir;
+}
+
+export function AppTable({
+  apps,
+  busy,
+  hasChecked,
+  checking,
+  selectedIds,
+  onToggleSelect,
+  onUpdate,
+}: AppTableProps) {
+  const [sort, setSort] = useState<SortState | null>(null);
+
+  const toggleSort = (key: SortKey) => {
+    setSort((prev) =>
+      prev?.key === key
+        ? { key, direction: prev.direction === 'asc' ? 'desc' : 'asc' }
+        : { key, direction: 'asc' },
+    );
+  };
+
+  const sortedApps = sort ? [...apps].sort((a, b) => compareApps(a, b, sort)) : apps;
+
+  const sortableHeader = (label: string, key: SortKey, className?: string) => (
+    <th
+      className={className}
+      aria-sort={
+        sort?.key === key ? (sort.direction === 'asc' ? 'ascending' : 'descending') : undefined
+      }
+    >
+      <button
+        type="button"
+        className="sort-button"
+        onClick={() => toggleSort(key)}
+        title={`Sort by ${label.toLowerCase()}`}
+      >
+        {label}
+        <span className="sort-indicator" aria-hidden="true">
+          {sort?.key === key ? (sort.direction === 'asc' ? '▲' : '▼') : ''}
+        </span>
+      </button>
+    </th>
+  );
+
   if (apps.length === 0) {
     return (
       <div className="empty-state">
@@ -54,15 +135,18 @@ export function AppTable({ apps, busy, hasChecked, checking, onUpdate }: AppTabl
       <table className="table">
         <thead>
           <tr>
-            <th className="col-application">Application</th>
-            <th className="col-version">Installed</th>
-            <th className="col-version">Available</th>
-            <th className="col-size">Size</th>
+            <th className="col-select">
+              <span className="sr-only">Select for update</span>
+            </th>
+            {sortableHeader('Application', 'name', 'col-application')}
+            {sortableHeader('Installed', 'installedVersion', 'col-version')}
+            {sortableHeader('Available', 'availableVersion', 'col-version')}
+            {sortableHeader('Size', 'updateSizeBytes', 'col-size')}
             <th className="col-action">Action</th>
           </tr>
         </thead>
         <tbody>
-          {apps.map((app) => {
+          {sortedApps.map((app) => {
             const status = statusLabel(app);
             const running = app.state === 'updating';
             const manual = app.state === 'manual' || app.requiresManualUpdate;
@@ -70,6 +154,16 @@ export function AppTable({ apps, busy, hasChecked, checking, onUpdate }: AppTabl
 
             return (
               <tr key={`${app.manager}-${app.packageId}`} className={running ? 'row row-busy' : 'row'}>
+                <td className="col-select">
+                  <input
+                    type="checkbox"
+                    checked={selectedIds.has(`${app.manager}:${app.packageId}`)}
+                    disabled={busy || running || manual}
+                    onChange={(event) => onToggleSelect(app, event.target.checked)}
+                    aria-label={`Select ${app.name} for update`}
+                    title={manual ? 'Manual update required' : undefined}
+                  />
+                </td>
                 <td className="col-application">
                   <div className="app-name" title={app.name}>
                     {app.name}

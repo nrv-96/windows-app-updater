@@ -129,6 +129,33 @@ body {
   background: var(--bg);
 }
 
+.col-select {
+  width: 36px;
+}
+
+.col-select input {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  vertical-align: middle;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.col-select input:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+}
+
 .col-application {
   width: auto;
 }
@@ -140,6 +167,30 @@ body {
 .col-size {
   width: 86px;
   text-align: right;
+}
+
+.sort-button {
+  font: inherit;
+  color: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  background: none;
+  border: none;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+}
+
+.sort-button:hover {
+  color: var(--text);
+}
+
+.sort-indicator {
+  min-width: 10px;
+  font-size: 8px;
+  color: var(--accent);
 }
 
 .col-action {
@@ -304,8 +355,32 @@ body {
 
 .footer-left {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   align-items: center;
+}
+
+.size-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.size-check input {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.size-check:has(input:disabled) {
+  opacity: 0.45;
+  cursor: default;
 }
 
 .footer-status {

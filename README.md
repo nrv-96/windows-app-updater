@@ -43,8 +43,13 @@ megabytes.*
   Chocolatey and Scoop.
 * **Shows** the installed version, the available version, the download size and
   the publisher of each one.
-* **Updates** a single program with its **Update** button, or everything at
-  once with **Update All**.
+* **Updates** a single program with its **Update** button, a ticked selection
+  with **Update Selected**, or everything at once with **Update All**.
+* **Selects several programs at once** — tick rows with their checkboxes, or
+  use the **≤ 50 MB** and **≤ 100 MB** quick-select boxes in the footer to tick
+  every update at or under that download size.
+* **Sorts the list** by application, installed version, available version or
+  download size, ascending or descending, by clicking the column header.
 * **Reports** progress: the download percentage and the number of megabytes
   that are still missing.
 * **Explains** failures in plain language instead of dumping an exit code.
@@ -116,6 +121,14 @@ One row per application that has an update waiting.
 | **Available** | The version that is waiting. |
 | **Size** | How large the download is. A dash means the size could not be determined. |
 | **Action** | **Update** starts the update for this program. *Manual* means the package manager cannot update it and you have to do it yourself. |
+| **Checkbox** | Ticks the row for **Update Selected**. Rows that can only be updated manually cannot be ticked. |
+
+The **Application**, **Installed**, **Available** and **Size** headers are
+buttons: click one to sort the list by that column ascending, click it again
+for descending. The active column shows a ▲ or ▼ arrow. Before any header is
+clicked the list keeps the order the scan returned. Versions sort naturally
+(`2.0` before `10.0`), and programs whose size is still unknown always stay at
+the bottom, in both directions.
 
 While an update runs, the row shows a spinner, the current activity, and a
 progress bar with the percentage. For example
@@ -123,6 +136,17 @@ progress bar with the percentage. For example
 
 ### Footer
 
+* **≤ 50 MB / ≤ 100 MB** — quick-select checkboxes. The number in brackets is
+  how many updates are at or under that download size. Checking a box ticks
+  every program whose known size fits; the higher checked limit wins, so
+  **≤ 100 MB** includes everything **≤ 50 MB** would tick. Sizes resolve in
+  the background, so a program whose size arrives late is ticked automatically
+  while a box is still checked. Untick a row by hand and it stays unticked;
+  checking a wider limit afterwards selects everything up to that limit again.
+  Checking a box never starts a download by itself.
+* **Update Selected** — updates exactly the ticked programs, one after
+  another, just like **Update All**. Disabled while nothing is ticked. The
+  selection is empty after every new scan.
 * **Update All** — updates everything that is listed. The number in brackets is
   how many programs are waiting.
 * **Stop** — appears while a batch is running. It ends the whole batch, not
@@ -338,7 +362,8 @@ scoop update <package id>
 
 * **Update All** runs the packages one after another so that each row gets
   its own progress and result, and so that only the packages the user
-  actually saw are touched. The **Stop** button ends the whole batch, not
+  actually saw are touched. **Update Selected** runs the same batch over
+  just the ticked rows. The **Stop** button ends the whole batch, not
   only the package that is running at the moment. A package that needs
   administrator rights does not hold up the other packages, it is reported and
   the batch continues.
