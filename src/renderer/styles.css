@@ -483,6 +483,22 @@ body {
   font-size: 11px;
 }
 
+/* Header refresh button icon */
+
+.button-with-icon {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.refresh-icon {
+  flex: 0 0 auto;
+}
+
+.refresh-icon-spinning {
+  animation: spin 0.9s linear infinite;
+}
+
 /* Spinner */
 
 .spinner {

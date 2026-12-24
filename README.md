@@ -54,7 +54,7 @@ megabytes.*
   that are still missing.
 * **Explains** failures in plain language instead of dumping an exit code.
 * **Checks** for updates automatically when the window opens, and on demand
-  with **Check for Updates**.
+  with **Refresh**.
 
 ### What it deliberately does not do
 
@@ -107,8 +107,8 @@ The window has three parts and nothing else.
 * **Windows App Updater** — the title.
 * **Last checked** — when the last scan finished. The value is remembered
   between sessions.
-* **Check for Updates** — starts a new scan. The button is disabled while a
-  scan or an update is running.
+* **Refresh** — starts a new scan. The button is disabled while a scan or an
+  update is running, and its icon spins while the scan runs.
 
 ### Application list
 
@@ -329,10 +329,14 @@ Two details make the lookup work everywhere:
   ranged `GET` is used instead; the total size is then part of the
   `Content-Range` header.
 
-Chocolatey is the one case where the size is not known before the first
-update, because the payload is downloaded from inside the package script.
-Chocolatey reports the size once the download finished, and the application
-remembers it for the next scan.
+Chocolatey sizes are resolved from the package itself. The `.nupkg` is
+downloaded (small packages only; large ones carry the payload inside and
+their size is used directly), its install scripts are read for the payload
+URL — usually a variable or a `url64bit` hashtable entry — and that URL is
+probed like a WinGet installer URL. Meta packages without a script of their
+own are followed to the exact-version `.install`/`.portable` package they
+depend on. A size observed during a later download is cached as well and
+reused for the next scan.
 
 ### The download progress
 
@@ -579,8 +583,11 @@ take a few seconds as well.
 * Programs that Windows does not manage through a package manager (MSIX apps
   without a package manager entry, portable applications, programs installed
   by hand) cannot be updated and are not listed.
-* The download size of a Chocolatey package is unknown until the first update,
-  because the real payload is downloaded from inside the package script.
+* A download size can still be missing when the server does not report one
+  (no `Content-Length`/`Content-Range`, as with Postman's CDN), when a
+  Chocolatey payload URL cannot be determined from the install script, or
+  while the Chocolatey CDN throttles the connection. It is retried on the
+  next scan.
 * The download progress is measured from the files on disk. A download that
   completes within one polling interval is reported as 100% directly.
 * The publisher is only known for programs that have an entry in the Windows
