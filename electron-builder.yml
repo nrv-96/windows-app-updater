@@ -1,0 +1,40 @@
+appId: com.windowsappupdater.app
+productName: Windows App Updater
+copyright: Copyright © 2026
+
+directories:
+  output: release
+  buildResources: build
+
+files:
+  - dist/**/*
+  - package.json
+
+asar: true
+compression: normal
+
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+  icon: build/icon.ico
+  artifactName: ${productName}-${version}-Setup.${ext}
+  # The application manages machine wide software, so Windows asks for
+  # administrator rights when it is started.
+  requestedExecutionLevel: requireAdministrator
+
+nsis:
+  oneClick: false
+  perMachine: false
+  # The application installs into the user profile, so the installer never asks
+  # for administrator rights.
+  allowElevation: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Windows App Updater
+  deleteAppDataOnUninstall: false
+  installerLanguages:
+    - en_US
+  language: "1033"
