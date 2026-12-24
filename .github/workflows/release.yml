@@ -29,7 +29,12 @@ jobs:
         run: npm ci
 
       - name: Build installer
-        run: npm run dist
+        # --publish never: electron-builder would otherwise try to publish
+        # to GitHub Releases itself when running on a tag (and fail without
+        # a token). Publishing is done by the softprops step below.
+        run: |
+          npm run build
+          npx electron-builder --win nsis --x64 --publish never
 
       - name: Pack portable zip
         shell: pwsh
