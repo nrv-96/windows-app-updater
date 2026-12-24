@@ -1,0 +1,79 @@
+name: Release
+
+# Builds the Windows installer and a portable zip, and publishes them as a
+# GitHub Release. Triggered by pushing a version tag (e.g. v1.0.0) or
+# manually from the Actions tab.
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build installer
+        run: npm run dist
+
+      - name: Pack portable zip
+        shell: pwsh
+        run: Compress-Archive -Path 'release\win-unpacked\*' -DestinationPath 'release\Windows-App-Updater-Portable.zip' -CompressionLevel Optimal -Force
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_type == 'tag' && github.ref_name || 'v1.0.0' }}
+          name: Windows App Updater 1.0.0
+          body: |
+            ## What's new in 1.0.0
+
+            ### Select updates by size
+            - New **≤ 50 MB** and **≤ 100 MB** checkboxes in the footer tick every update at or under that download size (the number in brackets shows how many qualify). The higher checked limit wins.
+            - Sizes resolve in the background, so an app whose size arrives late is selected automatically while a size box is checked.
+            - Checking a size box never starts a download by itself.
+
+            ### Multi-select and Update Selected
+            - Every row now has a checkbox. Tick rows individually, or use the size quick-select, then press **Update Selected** to update exactly those apps.
+            - Manually unticking an app keeps it unticked. **Update All** is unchanged.
+
+            ### Sortable columns
+            - Click the **Application**, **Installed**, **Available** or **Size** header to sort ascending, click again for descending. The active column shows an arrow; unknown sizes always stay at the bottom.
+
+            ### Refresh button
+            - The header button is now **Refresh** with a refresh icon that spins while a scan is running.
+
+            ### Download sizes for Chocolatey
+            - Chocolatey update sizes are now resolved before download by reading the package's install script, using the nupkg size for embedded payloads, and following meta-package `.install`/`.portable` dependencies.
+            - Sizes learned during a download are cached and reused on the next scan.
+
+            ### Reliability fixes
+            - Fixed HTTPS size probes failing in the packaged app (`CERT_HAS_EXPIRED` caused by expired certificates in the Windows system store).
+            - Added a system-curl fallback for CDNs that reject Node's TLS fingerprint or loop redirects (e.g. Epic).
+            - HTML error/challenge pages are no longer mistaken for payload sizes.
+
+            ### Downloads
+            - **Windows App Updater-1.0.0-Setup.exe** — installer (per-user, asks for administrator rights on launch).
+            - **Windows-App-Updater-Portable.zip** — unpack anywhere and run `Windows App Updater.exe`, no installation.
+
+            Both builds are unsigned, so Windows SmartScreen may show a warning ("More info → Run anyway").
+          files: |
+            release/*.exe
+            release/*.zip
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
