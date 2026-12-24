@@ -6,10 +6,16 @@ interface FooterProps {
   selectedCount: number;
   within50Mb: boolean;
   within100Mb: boolean;
+  within500Mb: boolean;
+  within1Gb: boolean;
   within50Count: number;
   within100Count: number;
+  within500Count: number;
+  within1GbCount: number;
   onToggleWithin50: (checked: boolean) => void;
   onToggleWithin100: (checked: boolean) => void;
+  onToggleWithin500: (checked: boolean) => void;
+  onToggleWithin1Gb: (checked: boolean) => void;
   onUpdateSelected: () => void;
   onUpdateAll: () => void;
   onCancel: () => void;
@@ -23,10 +29,16 @@ export function Footer({
   selectedCount,
   within50Mb,
   within100Mb,
+  within500Mb,
+  within1Gb,
   within50Count,
   within100Count,
+  within500Count,
+  within1GbCount,
   onToggleWithin50,
   onToggleWithin100,
+  onToggleWithin500,
+  onToggleWithin1Gb,
   onUpdateSelected,
   onUpdateAll,
   onCancel,
@@ -54,6 +66,24 @@ export function Footer({
             onChange={(event) => onToggleWithin100(event.target.checked)}
           />
           {within100Count > 0 ? `≤ 100 MB (${within100Count})` : '≤ 100 MB'}
+        </label>
+        <label className="size-check">
+          <input
+            type="checkbox"
+            checked={within500Mb}
+            disabled={sizeDisabled}
+            onChange={(event) => onToggleWithin500(event.target.checked)}
+          />
+          {within500Count > 0 ? `≤ 500 MB (${within500Count})` : '≤ 500 MB'}
+        </label>
+        <label className="size-check">
+          <input
+            type="checkbox"
+            checked={within1Gb}
+            disabled={sizeDisabled}
+            onChange={(event) => onToggleWithin1Gb(event.target.checked)}
+          />
+          {within1GbCount > 0 ? `≤ 1 GB (${within1GbCount})` : '≤ 1 GB'}
         </label>
         <button
           className="button button-primary"
