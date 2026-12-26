@@ -17,7 +17,11 @@ export const WINGET_HEADERS = ['Name', 'Id', 'Version', 'Available', 'Source'];
  * Parse a WinGet table out of stdout.
  */
 export function parseWingetTable(stdout: string): ParsedTable {
-  return parseFixedWidthTable(stdout, WINGET_HEADERS);
+  // `winget list --id <id>` omits the Available column that the full list
+  // and upgrade tables have, so Available must not be required.
+  return parseFixedWidthTable(stdout, WINGET_HEADERS, {
+    required: ['Name', 'Id', 'Version', 'Source'],
+  });
 }
 
 /**

@@ -8,6 +8,7 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type {
   EnvironmentInfo,
+  PackageLookupResult,
   SizeResolvedPayload,
   UpdateCheckResult,
   UpdateOutcome,
@@ -27,6 +28,9 @@ const api: UpdaterApi = {
     ipcRenderer.invoke('updater:update-all', requests) as Promise<UpdateOutcome[]>,
 
   cancel: (): Promise<void> => ipcRenderer.invoke('updater:cancel') as Promise<void>,
+
+  lookupApplication: (packageId: string): Promise<PackageLookupResult> =>
+    ipcRenderer.invoke('updater:lookup', packageId) as Promise<PackageLookupResult>,
 
   onProgress: (callback: (progress: UpdateProgress) => void): (() => void) => {
     const listener = (_event: unknown, progress: UpdateProgress): void => callback(progress);

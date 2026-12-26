@@ -165,6 +165,11 @@ export interface UpdaterApi {
   updateApplication(request: UpdateRequestPayload): Promise<UpdateOutcome>;
   /** Update every package that has an update available, one after the other. */
   updateAll(requests: UpdateRequestPayload[]): Promise<UpdateOutcome[]>;
+  /**
+   * Look up one package by ID across all managers. Used for manually tracked
+   * packages that the regular scan does not report.
+   */
+  lookupApplication(packageId: string): Promise<PackageLookupResult>;
   /** Stop the currently running WinGet operation. */
   cancel(): Promise<void>;
   /** Subscribe to update progress events. Returns an unsubscribe function. */
@@ -176,6 +181,12 @@ export interface UpdaterApi {
   /** Read diagnostic information about the machine. */
   getEnvironment(): Promise<EnvironmentInfo>;
 }
+
+/** The result of looking up a single package by ID. */
+export type PackageLookupResult =
+  | { status: 'update'; app: UpdatableApplication }
+  | { status: 'up-to-date' }
+  | { status: 'not-found' };
 
 /** The payload the renderer sends when it asks for an update. */
 export interface UpdateRequestPayload {

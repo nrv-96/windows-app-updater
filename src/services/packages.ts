@@ -8,7 +8,8 @@
  * installation source information, which the package managers do not expose.
  */
 
-import { runWinget, getWingetVersion, resolveWingetPath } from './winget';
+import { runWinget, getWingetVersion, resolveWingetPath, assertPackageId } from './winget';
+import { getCachedSize } from './size';
 import { parseWingetTable, toRecords, normaliseVersion } from './wingetParser';
 import {
   buildArpIndex,
@@ -28,6 +29,7 @@ import { mergeUpdates } from './dedupe';
 import type {
   InstalledApplication,
   ManagerInfo,
+  PackageLookupResult,
   PackageSourceKind,
   UpdatableApplication,
 } from '../types';
@@ -119,6 +121,41 @@ function lookupPublisher(arpIndex: ArpIndex, name: string, version: string): Arp
  * WinGet
  * ---------------------------------------------------------------------- */
 
+/** Map one `winget upgrade` record onto an updatable application. */
+function wingetUpdateFromRecord(
+  record: Record<string, string>,
+  arpIndex: ArpIndex,
+): UpdatableApplication | undefined {
+  const name = (record.Name ?? '').trim();
+  const packageId = (record.Id ?? '').trim();
+  if (!name || !packageId) return undefined;
+
+  const sourceCell = (record.Source ?? '').trim();
+  const sourceKind = classifySource(sourceCell, packageId);
+  const { version: installedVersion, comparison } = normaliseVersion((record.Version ?? '').trim());
+  const { version: availableVersion } = normaliseVersion((record.Available ?? '').trim());
+
+  const arp = findArpEntry(arpIndex, { name, packageId, version: installedVersion });
+  const drivable = isDrivablePackageId(packageId);
+
+  return {
+    manager: 'winget',
+    name,
+    packageId,
+    installedVersion,
+    installedVersionKnown: comparison !== '<',
+    availableVersion,
+    publisher: arp?.publisher,
+    installSource: meaningfulInstallSource(arp) ?? describeSource(sourceKind, sourceCell),
+    sourceKind,
+    requiresManualUpdate: !drivable,
+    state: drivable ? 'idle' : 'manual',
+    message: drivable
+      ? undefined
+      : 'This application is not managed by WinGet and has to be updated manually.',
+  } satisfies UpdatableApplication;
+}
+
 async function discoverWinget(arpIndex: ArpIndex): Promise<ManagerDiscovery> {
   const info: ManagerInfo = {
     id: 'winget',
@@ -184,38 +221,7 @@ async function discoverWinget(arpIndex: ArpIndex): Promise<ManagerDiscovery> {
   });
 
   const updates: UpdatableApplication[] = upgradeResult.records
-    .map((record): UpdatableApplication | undefined => {
-      const name = (record.Name ?? '').trim();
-      const packageId = (record.Id ?? '').trim();
-      if (!name || !packageId) return undefined;
-
-      const sourceCell = (record.Source ?? '').trim();
-      const sourceKind = classifySource(sourceCell, packageId);
-      const { version: installedVersion, comparison } = normaliseVersion(
-        (record.Version ?? '').trim(),
-      );
-      const { version: availableVersion } = normaliseVersion((record.Available ?? '').trim());
-
-      const arp = findArpEntry(arpIndex, { name, packageId, version: installedVersion });
-      const drivable = isDrivablePackageId(packageId);
-
-      return {
-        manager: 'winget',
-        name,
-        packageId,
-        installedVersion,
-        installedVersionKnown: comparison !== '<',
-        availableVersion,
-        publisher: arp?.publisher,
-        installSource: meaningfulInstallSource(arp) ?? describeSource(sourceKind, sourceCell),
-        sourceKind,
-        requiresManualUpdate: !drivable,
-        state: drivable ? 'idle' : 'manual',
-        message: drivable
-          ? undefined
-          : 'This application is not managed by WinGet and has to be updated manually.',
-      } satisfies UpdatableApplication;
-    })
+    .map((record) => wingetUpdateFromRecord(record, arpIndex))
     .filter((entry): entry is UpdatableApplication => entry !== undefined);
 
   return { installed, updates, warnings, info };
@@ -428,4 +434,174 @@ export async function discoverApplications(): Promise<DiscoveryResult> {
     warnings,
     managers,
   };
+}
+
+/**
+ * Look up a single package by ID in every manager. This finds packages that
+ * the regular scan does not report as upgradable (for example because an
+ * exact-version query reports them differently than the full `upgrade`
+ * list), and tells apart "installed and up to date" from "not installed
+ * through any supported manager".
+ */
+export async function lookupApplicationById(rawPackageId: string): Promise<PackageLookupResult> {
+  let packageId: string;
+  try {
+    packageId = assertPackageId(rawPackageId.trim());
+  } catch {
+    return { status: 'not-found' };
+  }
+  const wanted = packageId.toLowerCase();
+
+  let installedFound = false;
+  let update: UpdatableApplication | null = null;
+
+  try {
+    const arpIndex = buildArpIndex(await readArpEntries().catch(() => [] as ArpEntry[]));
+
+    // WinGet: the exact-ID list query proves installation. An exact-ID
+    // `winget upgrade` must not be used to check for an update, because
+    // without an agreement prompt it would start the upgrade itself, so
+    // the catalogue version is read read-only via `winget show` instead
+    // and compared with the installed version.
+    if (await getWingetVersion()) {
+      const list = await queryWingetTable(
+        ['list', '--id', packageId, '--exact', '--accept-source-agreements'],
+        180_000,
+      );
+      const installedRecord = list.records.find(
+        (record) => (record.Id ?? '').trim().toLowerCase() === wanted,
+      );
+      if (installedRecord) {
+        installedFound = true;
+
+        const installedName = (installedRecord.Name ?? '').trim();
+        const canonicalId = (installedRecord.Id ?? '').trim() || packageId;
+        const sourceCell = (installedRecord.Source ?? '').trim();
+        const sourceKind = classifySource(sourceCell, canonicalId);
+        const { version: installedVersion, comparison } = normaliseVersion(
+          (installedRecord.Version ?? '').trim(),
+        );
+
+        const show = await runWinget({
+          args: ['show', '--id', packageId, '--exact', '--accept-source-agreements'],
+          timeoutMs: 180_000,
+        }).catch(() => null);
+        // The catalogue version sits either on the "Found ..." line itself
+        // or on the "Version:" line immediately below it, depending on the
+        // WinGet version.
+        const showLines = show?.stdout.split(/\r?\n/) ?? [];
+        const foundIndex = showLines.findIndex((line) => /^\s*Found\s+.*\[.*\]/i.test(line));
+        let catalogueVersion = '';
+        if (foundIndex >= 0) {
+          const sameLine = /Version\s+(\S+)\s*$/i.exec(showLines[foundIndex] ?? '')?.[1];
+          const below = showLines.slice(foundIndex + 1, foundIndex + 4).join('\n');
+          const versionLine = /^Version:\s*(\S+)/im.exec(below)?.[1];
+          catalogueVersion = normaliseVersion(sameLine ?? versionLine ?? '').version;
+        }
+
+        if (catalogueVersion && catalogueVersion !== installedVersion) {
+          const arp = findArpEntry(arpIndex, {
+            name: installedName,
+            packageId: canonicalId,
+            version: installedVersion,
+          });
+          const drivable = isDrivablePackageId(canonicalId);
+          update = {
+            manager: 'winget',
+            name: installedName,
+            packageId: canonicalId,
+            installedVersion,
+            installedVersionKnown: comparison !== '<',
+            availableVersion: catalogueVersion,
+            publisher: arp?.publisher,
+            installSource: meaningfulInstallSource(arp) ?? describeSource(sourceKind, sourceCell),
+            sourceKind,
+            requiresManualUpdate: !drivable,
+            state: drivable ? 'idle' : 'manual',
+            message: drivable
+              ? undefined
+              : 'This application is not managed by WinGet and has to be updated manually.',
+          };
+        }
+      }
+    }
+
+    // Chocolatey.
+    if (!update && (await getChocoVersion())) {
+      try {
+        const outdated = await listChocoOutdated().catch(() => []);
+        const found = outdated.find(
+          (entry) => entry.id.toLowerCase() === wanted && !entry.pinned && entry.availableVersion,
+        );
+        if (found) {
+          const arp = lookupPublisher(arpIndex, found.id, found.installedVersion);
+          update = {
+            manager: 'chocolatey',
+            name: found.id,
+            packageId: found.id,
+            installedVersion: found.installedVersion,
+            installedVersionKnown: true,
+            availableVersion: found.availableVersion ?? '',
+            publisher: arp?.publisher,
+            installSource: 'Chocolatey',
+            sourceKind: 'unknown',
+            requiresManualUpdate: false,
+            state: 'idle',
+          };
+        } else {
+          const installedList = await listChocoPackages().catch(() => []);
+          if (installedList.some((entry) => entry.id.toLowerCase() === wanted)) {
+            installedFound = true;
+          }
+        }
+      } catch {
+        // Chocolatey unavailable or failed; the other managers still count.
+      }
+    }
+
+    // Scoop.
+    if (!update && (await getScoopVersion())) {
+      try {
+        const outdated = await listScoopOutdated().catch(() => []);
+        const found = outdated.find(
+          (entry) => entry.id.toLowerCase() === wanted && entry.availableVersion,
+        );
+        if (found) {
+          const arp = lookupPublisher(arpIndex, found.id, found.installedVersion);
+          update = {
+            manager: 'scoop',
+            name: found.id,
+            packageId: found.id,
+            installedVersion: found.installedVersion,
+            installedVersionKnown: true,
+            availableVersion: found.availableVersion ?? '',
+            publisher: arp?.publisher,
+            installSource: 'Scoop',
+            sourceKind: 'unknown',
+            requiresManualUpdate: false,
+            state: 'idle',
+          };
+        } else {
+          const installedList = await listScoopPackages().catch(() => []);
+          if (installedList.some((entry) => entry.id.toLowerCase() === wanted)) {
+            installedFound = true;
+          }
+        }
+      } catch {
+        // Scoop unavailable or failed; the other managers still count.
+      }
+    }
+  } catch {
+    return { status: 'not-found' };
+  }
+
+  if (!update) {
+    return { status: installedFound ? 'up-to-date' : 'not-found' };
+  }
+
+  const cached = getCachedSize(update.manager, update.packageId, update.availableVersion);
+  if (cached !== null) {
+    update = { ...update, updateSizeBytes: cached };
+  }
+  return { status: 'update', app: update };
 }
