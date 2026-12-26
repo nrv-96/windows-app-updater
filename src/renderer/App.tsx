@@ -9,7 +9,6 @@ import type {
 } from '../types';
 
 const LAST_CHECKED_KEY = 'windows-app-updater:last-checked';
-const TRACKED_IDS_KEY = 'windows-app-updater:tracked-ids';
 
 interface BatchProgress {
   completed: number;
@@ -33,26 +32,6 @@ function storeTimestamp(value: string): void {
   }
 }
 
-/** Package IDs the user added manually to keep an eye on. */
-function readStoredTrackedIds(): string[] {
-  try {
-    const raw = window.localStorage.getItem(TRACKED_IDS_KEY);
-    const parsed: unknown = raw ? JSON.parse(raw) : [];
-    return Array.isArray(parsed)
-      ? parsed.filter((value): value is string => typeof value === 'string')
-      : [];
-  } catch {
-    return [];
-  }
-}
-
-function storeTrackedIds(ids: string[]): void {
-  try {
-    window.localStorage.setItem(TRACKED_IDS_KEY, JSON.stringify(ids));
-  } catch {
-    // Storage is optional; ignore failures.
-  }
-}
 
 /**
  * Map a discovered application onto the payload that the main process needs
@@ -106,11 +85,7 @@ export function App() {
   const [progress, setProgress] = useState<BatchProgress | null>(null);
   const [installedCount, setInstalledCount] = useState(0);
   const [hasChecked, setHasChecked] = useState(false);
-  const [trackedIds, setTrackedIds] = useState<string[]>(readStoredTrackedIds);
   const [searchQuery, setSearchQuery] = useState('');
-  const [addId, setAddId] = useState('');
-  const [adding, setAdding] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
 
   // Multi-selection: row ticks made by hand, ticks applied by the size
   // quick-select, and apps the user unticked again while they qualified.
@@ -147,7 +122,6 @@ export function App() {
     if (checking || busy) return;
     setChecking(true);
     setError(null);
-    setNotice(null);
     try {
       const result = await window.updater.checkForUpdates();
       if (!mounted.current) return;
@@ -177,39 +151,6 @@ export function App() {
       setLastChecked(result.checkedAt);
       setHasChecked(true);
       storeTimestamp(result.checkedAt);
-
-      // Manually tracked packages that the scan did not report are looked
-      // up individually, so an update the scan missed still shows up.
-      const extras: UpdatableApplication[] = [];
-      for (const trackedId of readStoredTrackedIds()) {
-        if (
-          result.applications.some(
-            (application) => application.packageId.toLowerCase() === trackedId.toLowerCase(),
-          )
-        ) {
-          continue;
-        }
-        try {
-          const found = await window.updater.lookupApplication(trackedId);
-          if (!mounted.current) return;
-          if (
-            found.status === 'update' &&
-            !extras.some((application) => appKey(application) === appKey(found.app))
-          ) {
-            extras.push(found.app);
-          }
-        } catch {
-          // Keep the tracked ID; it is retried on the next scan.
-        }
-      }
-      if (extras.length > 0) {
-        setApps((current) => [
-          ...current,
-          ...extras.filter(
-            (application) => !current.some((entry) => appKey(entry) === appKey(application)),
-          ),
-        ]);
-      }
 
       // The scan is finished, the diagnostics are read in the background.
       setChecking(false);
@@ -375,55 +316,6 @@ export function App() {
     [busy],
   );
 
-  const addById = useCallback(
-    async (rawId: string) => {
-      const id = rawId.trim();
-      if (!id || busy || checking || adding) return;
-
-      setAdding(true);
-      setError(null);
-      setNotice(null);
-      try {
-        const found = await window.updater.lookupApplication(id);
-        if (!mounted.current) return;
-
-        const track = () => {
-          if (trackedIds.some((tracked) => tracked.toLowerCase() === id.toLowerCase())) return;
-          const next = [...trackedIds, id];
-          setTrackedIds(next);
-          storeTrackedIds(next);
-        };
-
-        if (found.status === 'update') {
-          setApps((current) =>
-            current.some((application) => appKey(application) === appKey(found.app))
-              ? current
-              : [...current, found.app],
-          );
-          track();
-          setNotice(
-            `Added ${found.app.name} — an update is available. It will be re-checked on every scan.`,
-          );
-        } else if (found.status === 'up-to-date') {
-          track();
-          setNotice(
-            `"${id}" is installed and already up to date. It is now tracked and will appear here when an update arrives.`,
-          );
-        } else {
-          setError(
-            `"${id}" was not found as installed through WinGet, Chocolatey, or Scoop, so nothing was added. For WinGet the ID looks like Publisher.App — run \`winget search <name>\` in a terminal if unsure.`,
-          );
-        }
-      } catch (cause) {
-        if (!mounted.current) return;
-        setError(cause instanceof Error ? cause.message : `Could not look up "${id}".`);
-      } finally {
-        if (mounted.current) setAdding(false);
-      }
-    },
-    [busy, checking, adding, trackedIds],
-  );
-
   const updateOne = useCallback(
     async (app: UpdatableApplication) => {
       if (busy) return;
@@ -574,8 +466,6 @@ export function App() {
             {warning}
           </div>
         ))}
-        {notice ? <div className="banner banner-info">{notice}</div> : null}
-
         {hasChecked ? (
           <div className="toolbar">
             <input
@@ -587,33 +477,6 @@ export function App() {
               disabled={busy}
               aria-label="Search applications"
             />
-            <form
-              className="add-form"
-              onSubmit={(event) => {
-                event.preventDefault();
-                const id = addId;
-                setAddId('');
-                void addById(id);
-              }}
-            >
-              <input
-                className="add-input"
-                type="text"
-                placeholder="Add by package ID, e.g. Amazon.Kiro"
-                value={addId}
-                onChange={(event) => setAddId(event.target.value)}
-                disabled={busy || checking || adding}
-                aria-label="Package ID to add"
-                spellCheck={false}
-              />
-              <button
-                className="button button-secondary"
-                type="submit"
-                disabled={busy || checking || adding || !addId.trim()}
-              >
-                {adding ? 'Adding…' : 'Add'}
-              </button>
-            </form>
           </div>
         ) : null}
 

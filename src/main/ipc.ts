@@ -9,7 +9,7 @@ import { BrowserWindow, app, ipcMain } from 'electron';
 import { execFile } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { discoverApplications, lookupApplicationById } from '../services/packages';
+import { discoverApplications } from '../services/packages';
 import { getWingetVersion, resolveWingetPath } from '../services/winget';
 import { getChocoVersion, resolveChocoPath } from '../services/chocolatey';
 import { getScoopVersion, resolveScoopScript } from '../services/scoop';
@@ -26,7 +26,6 @@ import { UpdateEngine, type UpdateRequest } from '../services/updater';
 import type {
   EnvironmentInfo,
   ManagerInfo,
-  PackageLookupResult,
   PackageManager,
   UpdateCheckResult,
   UpdateOutcome,
@@ -42,7 +41,6 @@ const CHANNELS = {
   progress: 'updater:progress',
   checkStarted: 'updater:check-started',
   size: 'updater:size',
-  lookup: 'updater:lookup',
 } as const;
 
 const MANAGERS: PackageManager[] = ['winget', 'chocolatey', 'scoop'];
@@ -227,32 +225,6 @@ export function registerIpcHandlers(windowProvider: () => BrowserWindow | null):
         managers: lastManagers,
       };
     }
-  });
-
-  ipcMain.handle(CHANNELS.lookup, async (_event, payload: unknown): Promise<PackageLookupResult> => {
-    if (typeof payload !== 'string' || !payload.trim()) {
-      return { status: 'not-found' };
-    }
-
-    let result: PackageLookupResult;
-    try {
-      result = await lookupApplicationById(payload);
-    } catch {
-      return { status: 'not-found' };
-    }
-
-    if (result.status === 'update') {
-      const app = result.app;
-      // Resolve the size in the background, like the regular scan does.
-      void resolveSizes(
-        [{ manager: app.manager, packageId: app.packageId, version: app.availableVersion }],
-        (manager, packageId, bytes) => {
-          broadcast(CHANNELS.size, { manager, packageId, bytes });
-        },
-      ).then(scheduleSizeCacheSave);
-    }
-
-    return result;
   });
 
   ipcMain.handle(CHANNELS.update, async (_event, payload: unknown): Promise<UpdateOutcome> => {

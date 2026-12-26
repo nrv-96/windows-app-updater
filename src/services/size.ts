@@ -13,7 +13,8 @@
  * download, which makes it a reliable basis for the progress calculation.
  */
 
-import { readFileSync, readdirSync, existsSync } from 'node:fs';
+import { readFileSync, readdirSync, existsSync, unlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { X509Certificate } from 'node:crypto';
 import { request as httpsRequest } from 'node:https';
@@ -502,15 +503,51 @@ function fetchBufferFollowing(
 async function fetchNupkg(url: string): Promise<Buffer | null> {
   const first = await fetchBufferFollowing(url, CHOCO_NUPKG_DOWNLOAD_CAP, true);
   // Retry once on a certificate failure (the bundled CAs may fare better
-  // than the system store) and on a truncated download. The Chocolatey CDN
-  // occasionally trickles a connection at a few KB/s until it is dropped;
-  // a fresh connection usually runs at full speed.
+  // than the system store), on a truncated or reset download, and on a
+  // Cloudflare 403. The Chocolatey CDN occasionally trickles a connection
+  // at a few KB/s until it is dropped, resets it, or refuses Node's TLS
+  // fingerprint outright; a fresh connection often succeeds.
   const chosen =
-    first.certError || first.truncated || first.status === 0
+    first.certError || first.truncated || first.status === 0 || first.status === 403
       ? await fetchBufferFollowing(url, CHOCO_NUPKG_DOWNLOAD_CAP, false)
       : first;
-  if (chosen.truncated || chosen.status !== 200) return null;
-  return chosen.body;
+  if (!chosen.truncated && chosen.status === 200) return chosen.body;
+  return curlDownload(url);
+}
+
+/**
+ * Download a nupkg with the system curl as a last resort, for CDNs that
+ * refuse this process's HTTPS connections outright.
+ */
+async function curlDownload(url: string): Promise<Buffer | null> {
+  let tempPath: string | null = null;
+  try {
+    const systemRoot = process.env.SystemRoot ?? 'C:\\Windows';
+    const executable = resolveExecutable([join(systemRoot, 'System32', 'curl.exe')], 'curl.exe');
+    tempPath = join(
+      tmpdir(),
+      `windows-app-updater-${Date.now()}-${Math.floor(Math.random() * 1_000_000_000)}.nupkg`,
+    );
+    const result = await runCli({
+      executable,
+      args: ['-s', '-L', '--max-time', '60', '-A', USER_AGENT, '-o', tempPath, url],
+      timeoutMs: 75_000,
+    });
+    if (result.timedOut) return null;
+
+    const buf = readFileSync(tempPath);
+    return buf.length > 0 && buf.length <= CHOCO_NUPKG_DOWNLOAD_CAP ? buf : null;
+  } catch {
+    return null;
+  } finally {
+    if (tempPath) {
+      try {
+        unlinkSync(tempPath);
+      } catch {
+        // Already gone or locked; the temp directory is swept by the OS.
+      }
+    }
+  }
 }
 
 /**
@@ -731,7 +768,7 @@ export async function resolveChocolateySize(
     }
 
     const payloadEntries = entries.filter(
-      (entry) => /\.(exe|msi|zip|7z)$/i.test(entry.name) && entry.uncompSize > 1024 * 1024,
+      (entry) => /\.(exe|msi|zip|7z|jar)$/i.test(entry.name) && entry.uncompSize > 1024 * 1024,
     );
 
     // An embedded payload is certainly the download itself. Checking it
@@ -764,12 +801,17 @@ export async function resolveChocolateySize(
     // An embedded payload makes the nupkg itself the download. This comes
     // before the literal-URL scan, whose matches are often documentation
     // links that happen to answer a HEAD request. Some packages embed the
-    // payload expanded into a tools folder instead of as one archive file,
-    // so a large tools tree counts as embedded too.
-    const toolsUncompressed = entries
-      .filter((entry) => /^tools\//i.test(entry.name))
+    // payload expanded into a folder tree instead of as one archive file —
+    // Maven ships its jars at the package root, not under tools/ — so count
+    // every non-metadata entry in the package, not just tools/.
+    const payloadBytes = entries
+      .filter(
+        (entry) =>
+          !/^(_rels\/|package\/|legal\/)/i.test(entry.name) &&
+          !/\.(ps1|nuspec|md|txt|xml|rels)$/i.test(entry.name),
+      )
       .reduce((sum, entry) => sum + entry.uncompSize, 0);
-    const embedded = payloadEntries.length > 0 || toolsUncompressed > 1024 * 1024;
+    const embedded = payloadEntries.length > 0 || payloadBytes > 1024 * 1024;
     if (embedded && nupkgBytes !== null) {
       return { bytes: nupkgBytes, url: pkgUrl };
     }
