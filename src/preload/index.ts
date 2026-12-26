@@ -8,6 +8,7 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type {
   EnvironmentInfo,
+  PackageManager,
   SizeResolvedPayload,
   UpdateCheckResult,
   UpdateOutcome,
@@ -27,6 +28,9 @@ const api: UpdaterApi = {
     ipcRenderer.invoke('updater:update-all', requests) as Promise<UpdateOutcome[]>,
 
   cancel: (): Promise<void> => ipcRenderer.invoke('updater:cancel') as Promise<void>,
+
+  openLog: (manager: PackageManager, packageId: string): Promise<void> =>
+    ipcRenderer.invoke('updater:open-log', { manager, packageId }) as Promise<void>,
 
 
   onProgress: (callback: (progress: UpdateProgress) => void): (() => void) => {

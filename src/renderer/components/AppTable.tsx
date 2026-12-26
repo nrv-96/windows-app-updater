@@ -9,6 +9,7 @@ interface AppTableProps {
   checking: boolean;
   selectedIds: ReadonlySet<string>;
   onToggleSelect: (app: UpdatableApplication, checked: boolean) => void;
+  onOpenLog: (app: UpdatableApplication) => void;
   onUpdate: (app: UpdatableApplication) => void;
 }
 
@@ -80,6 +81,7 @@ export function AppTable({
   checking,
   selectedIds,
   onToggleSelect,
+  onOpenLog,
   onUpdate,
 }: AppTableProps) {
   const [sort, setSort] = useState<SortState | null>(null);
@@ -150,7 +152,17 @@ export function AppTable({
             const status = statusLabel(app);
             const running = app.state === 'updating';
             const manual = app.state === 'manual' || app.requiresManualUpdate;
-            const percent = app.downloadPercent;
+            // A finished update always shows a full bar (the last download
+            // poll can lag the completed download); terminal failure or
+            // manual states show no stale partial bar.
+            const percent =
+              app.state === 'updated'
+                ? app.downloadPercent !== undefined
+                  ? 100
+                  : undefined
+                : app.state === 'updating' || app.state === 'queued'
+                  ? app.downloadPercent
+                  : undefined;
 
             return (
               <tr key={`${app.manager}-${app.packageId}`} className={running ? 'row row-busy' : 'row'}>
@@ -189,6 +201,16 @@ export function AppTable({
                     <div className={`status status-${app.state}`} title={status}>
                       {running ? <span className="spinner" aria-hidden="true" /> : null}
                       {status}
+                      {app.state === 'failed' || app.state === 'manual' ? (
+                        <button
+                          type="button"
+                          className="log-link"
+                          onClick={() => onOpenLog(app)}
+                          title="Open the log in File Explorer"
+                        >
+                          Open log
+                        </button>
+                      ) : null}
                     </div>
                   ) : null}
                   {percent !== undefined ? (

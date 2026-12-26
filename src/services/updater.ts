@@ -15,6 +15,7 @@
  */
 
 import { assertPackageId, assertSource, runWinget } from './winget';
+import { normaliseVersion, parseWingetTable, toRecords } from './wingetParser';
 import { upgradeChocoPackage } from './chocolatey';
 import { updateScoopPackage } from './scoop';
 import { DownloadWatcher, downloadDirectories } from './download';
@@ -206,6 +207,30 @@ export function classifyResult(
         'The new version uses a different installer type than the installed one. Update this application from its own updater.',
       requiresAdmin: false,
       requiresManual: true,
+    };
+  }
+
+  // A package that is still running cannot be replaced: Windows Installer
+  // (1603) and MSIX registration (0x80073D02, "apps need to be closed")
+  // fail even though the manager may print success lines for the download
+  // and staging steps and exit 0. This must win over the success detection
+  // below, or the row falsely reports "Updated successfully" while the
+  // installed version never changed.
+  if (
+    text.includes('0x80073d02') ||
+    text.includes('need to be closed') ||
+    text.includes('application is still running') ||
+    text.includes('close the application') ||
+    text.includes('being used by another process') ||
+    text.includes('0x80070020') ||
+    text.includes('sharing violation')
+  ) {
+    return {
+      success: false,
+      message:
+        'The app is still running, so its files cannot be replaced. Close it and try again.',
+      requiresAdmin: false,
+      requiresManual: false,
     };
   }
 
@@ -572,7 +597,24 @@ export class UpdateEngine {
         };
       }
 
-      const classification = classifyResult(output, result.exitCode, result.timedOut, manager);
+      let classification = classifyResult(output, result.exitCode, result.timedOut, manager);
+
+      // WinGet can report success for a staged MSIX whose registration then
+      // fails because the app is still running; the error ends up only in
+      // its diagnostic log, not on the console, and the exit code stays 0.
+      // Never trust that alone: confirm the installed version changed.
+      if (classification.success && manager === 'winget') {
+        const verified = await this.verifyWingetInstalled(request);
+        if (verified === false) {
+          classification = {
+            success: false,
+            message:
+              'The app is still running, so the new version could not be registered. Close it and try again.',
+            requiresAdmin: false,
+            requiresManual: false,
+          };
+        }
+      }
 
       const state: UpdateState = classification.success
         ? 'updated'
@@ -580,7 +622,18 @@ export class UpdateEngine {
           ? 'manual'
           : 'failed';
 
-      this.emit({ packageId, name: request.name, manager, state, message: classification.message });
+      this.emit({
+        packageId,
+        name: request.name,
+        manager,
+        state,
+        message: classification.message,
+        // The download polling stops when the manager exits, so its last
+        // reported percent can lag the finished download. A successful
+        // update has by definition downloaded everything.
+        percent: classification.success ? 100 : undefined,
+        totalBytes: totalBytes ?? undefined,
+      });
 
       return {
         packageId,
@@ -604,6 +657,31 @@ export class UpdateEngine {
     } finally {
       this.activePackages.delete(key);
       if (this.currentController === controller) this.currentController = null;
+    }
+  }
+
+  /**
+   * Whether WinGet now reports the expected version as installed.
+   * Returns `null` when the check is inconclusive (no expected version, or
+   * the query fails), in which case the original result stands.
+   */
+  private async verifyWingetInstalled(request: UpdateRequest): Promise<boolean | null> {
+    if (!request.availableVersion) return null;
+    try {
+      const result = await runWinget({
+        args: ['list', '--id', request.packageId, '--exact', '--accept-source-agreements'],
+        timeoutMs: 120_000,
+      });
+      const records = toRecords(parseWingetTable(result.stdout));
+      const record = records.find(
+        (entry) => (entry.Id ?? '').trim().toLowerCase() === request.packageId.toLowerCase(),
+      );
+      if (!record) return null;
+      const installed = normaliseVersion((record.Version ?? '').trim()).version;
+      const expected = normaliseVersion(request.availableVersion).version;
+      return installed.toLowerCase() === expected.toLowerCase();
+    } catch {
+      return null;
     }
   }
 
@@ -791,6 +869,7 @@ export class UpdateEngine {
           manager: request.manager,
           state: outcome.success ? 'updated' : 'failed',
           message: outcome.message,
+          percent: outcome.success ? 100 : undefined,
           overall: total === 0 ? 1 : (index + 1) / total,
           completed: index + 1,
           total,

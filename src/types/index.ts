@@ -165,6 +165,8 @@ export interface UpdaterApi {
   updateApplication(request: UpdateRequestPayload): Promise<UpdateOutcome>;
   /** Update every package that has an update available, one after the other. */
   updateAll(requests: UpdateRequestPayload[]): Promise<UpdateOutcome[]>;
+  /** Open the manager's log for a package in File Explorer. */
+  openLog(manager: PackageManager, packageId: string): Promise<void>;
   /** Stop the currently running WinGet operation. */
   cancel(): Promise<void>;
   /** Subscribe to update progress events. Returns an unsubscribe function. */

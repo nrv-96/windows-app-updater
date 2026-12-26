@@ -5,9 +5,9 @@
  * is validated again in the main process before it is used.
  */
 
-import { BrowserWindow, app, ipcMain } from 'electron';
+import { BrowserWindow, app, ipcMain, shell } from 'electron';
 import { execFile } from 'node:child_process';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { discoverApplications } from '../services/packages';
 import { getWingetVersion, resolveWingetPath } from '../services/winget';
@@ -41,6 +41,7 @@ const CHANNELS = {
   progress: 'updater:progress',
   checkStarted: 'updater:check-started',
   size: 'updater:size',
+  openLog: 'updater:open-log',
 } as const;
 
 const MANAGERS: PackageManager[] = ['winget', 'chocolatey', 'scoop'];
@@ -148,6 +149,62 @@ async function isAdmin(): Promise<boolean> {
   return elevatedCache;
 }
 
+function newestLogFile(dir: string): string | null {
+  try {
+    const files = readdirSync(dir)
+      .filter((name) => /\.log$/i.test(name))
+      .map((name) => join(dir, name))
+      .filter((path) => {
+        try {
+          return statSync(path).isFile();
+        } catch {
+          return false;
+        }
+      });
+    if (files.length === 0) return null;
+    return files.sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)[0] ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The file or folder Explorer should open for a manager's logs: Chocolatey's
+ * own log file, WinGet's newest diagnostic log, or the Scoop app folder
+ * (Scoop writes no log file of its own).
+ */
+function resolveManagerLogTarget(manager: PackageManager, packageId: string): string | null {
+  if (manager === 'chocolatey') {
+    const logsDir = join(process.env.ProgramData ?? 'C:\\ProgramData', 'chocolatey', 'logs');
+    const file = join(logsDir, 'chocolatey.log');
+    if (existsSync(file)) return file;
+    if (existsSync(logsDir)) return logsDir;
+    return join(process.env.ProgramData ?? 'C:\\ProgramData', 'chocolatey');
+  }
+
+  if (manager === 'winget') {
+    const packagesDir = join(process.env.LOCALAPPDATA ?? '', 'Packages');
+    try {
+      const candidates = readdirSync(packagesDir)
+        .filter((name) => name.startsWith('Microsoft.DesktopAppInstaller_'))
+        .map((name) => join(packagesDir, name, 'LocalState', 'DiagOutputDir'))
+        .filter((dir) => existsSync(dir));
+      for (const dir of candidates) {
+        const newest = newestLogFile(dir);
+        if (newest) return newest;
+      }
+      return candidates[0] ?? packagesDir;
+    } catch {
+      return packagesDir || null;
+    }
+  }
+
+  const scoopApps = join(process.env.USERPROFILE ?? '', 'scoop', 'apps');
+  const appDir = join(scoopApps, packageId);
+  if (existsSync(appDir)) return appDir;
+  return scoopApps || null;
+}
+
 export function registerIpcHandlers(windowProvider: () => BrowserWindow | null): void {
   getWindow = windowProvider;
   loadSizeCache();
@@ -224,6 +281,33 @@ export function registerIpcHandlers(windowProvider: () => BrowserWindow | null):
         installedCount: 0,
         managers: lastManagers,
       };
+    }
+  });
+
+  ipcMain.handle(CHANNELS.openLog, async (_event, payload: unknown): Promise<void> => {
+    const body =
+      typeof payload === 'object' && payload !== null ? (payload as Record<string, unknown>) : null;
+    const manager = body?.manager;
+    const packageId = body?.packageId;
+    if (
+      (manager !== 'winget' && manager !== 'chocolatey' && manager !== 'scoop') ||
+      typeof packageId !== 'string' ||
+      !packageId ||
+      /[/\\]|\.\./.test(packageId)
+    ) {
+      return;
+    }
+
+    const target = resolveManagerLogTarget(manager, packageId);
+    if (!target) return;
+    try {
+      if (existsSync(target) && statSync(target).isFile()) {
+        await shell.showItemInFolder(target);
+      } else {
+        await shell.openPath(target);
+      }
+    } catch {
+      // Explorer is unavailable; there is nothing else useful to do.
     }
   });
 

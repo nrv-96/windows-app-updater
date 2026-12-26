@@ -307,6 +307,10 @@ export function App() {
     [busy],
   );
 
+  const openLog = useCallback((app: UpdatableApplication) => {
+    void window.updater.openLog(app.manager, app.packageId);
+  }, []);
+
   const updateOne = useCallback(
     async (app: UpdatableApplication) => {
       if (busy) return;
@@ -483,6 +487,7 @@ export function App() {
             checking={checking}
             selectedIds={selectedIds}
             onToggleSelect={toggleSelected}
+            onOpenLog={openLog}
             onUpdate={(app) => void updateOne(app)}
           />
         )}
