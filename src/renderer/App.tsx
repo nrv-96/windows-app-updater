@@ -97,8 +97,8 @@ export function App() {
   const [selectedBySize, setSelectedBySize] = useState<ReadonlySet<string>>(new Set());
   const [sizeExcluded, setSizeExcluded] = useState<ReadonlySet<string>>(new Set());
 
-  // The higher checked limit wins: 1 GB, else 500 MB, else 100 MB, else
-  // 50 MB, else no size selection.
+  // Only one size box can be checked at a time (see toggleSizeLimit): the
+  // checked limit, or none.
   const sizeLimitBytes = within1Gb
     ? SIZE_1_GB
     : within500Mb
@@ -257,29 +257,20 @@ export function App() {
   const toggleSizeLimit = useCallback(
     (which: SizeCheckboxKey, checked: boolean) => {
       const previousLimit = sizeLimitBytes;
-      const setters: Record<SizeCheckboxKey, typeof setWithin50Mb> = {
-        within50Mb: setWithin50Mb,
-        within100Mb: setWithin100Mb,
-        within500Mb: setWithin500Mb,
-        within1Gb: setWithin1Gb,
-      };
-      setters[which](checked);
+      // Only one size box may be checked at a time: checking one clears
+      // the others, unchecking the active one clears the size selection.
+      setWithin50Mb(which === 'within50Mb' ? checked : false);
+      setWithin100Mb(which === 'within100Mb' ? checked : false);
+      setWithin500Mb(which === 'within500Mb' ? checked : false);
+      setWithin1Gb(which === 'within1Gb' ? checked : false);
 
-      const next: Record<SizeCheckboxKey, boolean> = {
-        within50Mb: which === 'within50Mb' ? checked : within50Mb,
-        within100Mb: which === 'within100Mb' ? checked : within100Mb,
-        within500Mb: which === 'within500Mb' ? checked : within500Mb,
-        within1Gb: which === 'within1Gb' ? checked : within1Gb,
+      const limits: Record<SizeCheckboxKey, number> = {
+        within50Mb: SIZE_50_MB,
+        within100Mb: SIZE_100_MB,
+        within500Mb: SIZE_500_MB,
+        within1Gb: SIZE_1_GB,
       };
-      const nextLimit = next.within1Gb
-        ? SIZE_1_GB
-        : next.within500Mb
-          ? SIZE_500_MB
-          : next.within100Mb
-            ? SIZE_100_MB
-            : next.within50Mb
-              ? SIZE_50_MB
-              : null;
+      const nextLimit = checked ? limits[which] : null;
 
       // Widening the limit is a fresh "select everything up to this size"
       // action, so earlier manual unticks no longer apply.
