@@ -1,7 +1,7 @@
 {
   "name": "windows-app-updater",
   "productName": "Windows App Updater",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Minimal Windows 10/11 desktop application that finds and installs application updates through WinGet, Chocolatey and Scoop.",
   "main": "dist/main/index.js",
   "license": "MIT",
