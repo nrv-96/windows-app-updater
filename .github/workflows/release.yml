@@ -43,37 +43,33 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.ref_type == 'tag' && github.ref_name || 'v1.0.0' }}
-          name: Windows App Updater 1.0.0
+          tag_name: ${{ github.ref_type == 'tag' && github.ref_name || 'v1.1.0' }}
+          name: Windows App Updater ${{ github.ref_name }}
           body: |
-            ## What's new in 1.0.0
+            ## What's new in 1.1.0
 
-            ### Select updates by size
-            - New **≤ 50 MB** and **≤ 100 MB** checkboxes in the footer tick every update at or under that download size (the number in brackets shows how many qualify). The higher checked limit wins.
-            - Sizes resolve in the background, so an app whose size arrives late is selected automatically while a size box is checked.
-            - Checking a size box never starts a download by itself.
+            ### More size choices, one at a time
+            - New **≤ 500 MB** and **≤ 1 GB** quick-select checkboxes alongside ≤ 50 MB and ≤ 100 MB.
+            - Only one size box can be checked at a time — checking one clears the others, and unchecking it clears the size selection.
+            - Sizes still resolve in the background and auto-select as they arrive; checking a box never starts a download by itself.
 
-            ### Multi-select and Update Selected
-            - Every row now has a checkbox. Tick rows individually, or use the size quick-select, then press **Update Selected** to update exactly those apps.
-            - Manually unticking an app keeps it unticked. **Update All** is unchanged.
+            ### Search
+            - A search box above the list filters updates by name, package ID, publisher, or source as you type.
 
-            ### Sortable columns
-            - Click the **Application**, **Installed**, **Available** or **Size** header to sort ascending, click again for descending. The active column shows an arrow; unknown sizes always stay at the bottom.
+            ### Size fixes
+            - Maven and similar Chocolatey packages that ship their payload expanded at the package root now show a size.
+            - Nupkg downloads retry on CDN resets/403s and fall back to the system curl when the Chocolatey CDN refuses Node connections.
 
-            ### Refresh button
-            - The header button is now **Refresh** with a refresh icon that spins while a scan is running.
-
-            ### Download sizes for Chocolatey
-            - Chocolatey update sizes are now resolved before download by reading the package's install script, using the nupkg size for embedded payloads, and following meta-package `.install`/`.portable` dependencies.
-            - Sizes learned during a download are cached and reused on the next scan.
-
-            ### Reliability fixes
-            - Fixed HTTPS size probes failing in the packaged app (`CERT_HAS_EXPIRED` caused by expired certificates in the Windows system store).
-            - Added a system-curl fallback for CDNs that reject Node's TLS fingerprint or loop redirects (e.g. Epic).
-            - HTML error/challenge pages are no longer mistaken for payload sizes.
+            ### Already in 1.0.0
+            - WinGet, Chocolatey and Scoop update discovery in one list.
+            - Per-row checkboxes with **Update Selected**, plus **Update All**.
+            - Sortable columns (Application, Installed, Available, Size), ascending and descending.
+            - **Refresh** button with a spinning icon.
+            - Chocolatey sizes resolved before download (install-script URLs, embedded payloads, `.install` dependencies) and cached between scans.
+            - HTTPS probe reliability fixes (expired system certificates filtered, curl fallback for stubborn CDNs, HTML error pages never reported as sizes).
 
             ### Downloads
-            - **Windows App Updater-1.0.0-Setup.exe** — installer (per-user, asks for administrator rights on launch).
+            - **Windows App Updater-1.1.0-Setup.exe** — installer (per-user, asks for administrator rights on launch).
             - **Windows-App-Updater-Portable.zip** — unpack anywhere and run `Windows App Updater.exe`, no installation.
 
             Both builds are unsigned, so Windows SmartScreen may show a warning ("More info → Run anyway").
