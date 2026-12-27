@@ -165,7 +165,18 @@ export function AppTable({
                   : undefined;
 
             return (
-              <tr key={`${app.manager}-${app.packageId}`} className={running ? 'row row-busy' : 'row'}>
+              <tr
+                key={`${app.manager}-${app.packageId}`}
+                className={running ? 'row row-busy' : 'row'}
+                onClick={(event) => {
+                  const target = event.target as HTMLElement;
+                  if (target.closest('button, a, input, textarea, select')) return;
+                  // A drag that selected text is a copy gesture, not a click.
+                  if (window.getSelection()?.toString()) return;
+                  if (busy || running || manual) return;
+                  onToggleSelect(app, !selectedIds.has(`${app.manager}:${app.packageId}`));
+                }}
+              >
                 <td className="col-select">
                   <input
                     type="checkbox"

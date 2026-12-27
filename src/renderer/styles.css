@@ -33,7 +33,6 @@ body {
   font-size: 13px;
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
-  user-select: none;
 }
 
 .app {
@@ -229,10 +228,23 @@ body {
   white-space: nowrap;
 }
 
+.row {
+  cursor: pointer;
+}
+
 .row td {
   padding: 10px;
   border-bottom: 1px solid var(--border);
   vertical-align: top;
+}
+
+/* Text cells keep the text cursor so names and versions can be copied. */
+.app-name,
+.app-meta,
+.version-installed,
+.version-available,
+.size-value {
+  cursor: text;
 }
 
 .row:hover td {
